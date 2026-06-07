@@ -1,0 +1,44 @@
+﻿# Secrets
+.env
+*.env
+backend/.env
+frontend/.env
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+.venv/
+venv/
+
+# Frontend
+node_modules/
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+
+# Backups / dumps
+*.dump
+*.bak
+*.backup
+*.backup.py
+*.backup2.py
+*.backup3.py
+*.sqlite
+*.db
+
+# Logs
+*.log
+
+# IDE / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Données locales
+data/
+uploads/
+
+*.backup.*

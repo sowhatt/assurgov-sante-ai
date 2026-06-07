@@ -1,0 +1,52 @@
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    container_name: assurgov-postgres
+    environment:
+      POSTGRES_DB: assurgov
+      POSTGRES_USER: assurgov
+      POSTGRES_PASSWORD: assurgov
+    ports:
+      - "5432:5432"
+    volumes:
+      - assurgov_pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U assurgov -d assurgov"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  backend:
+    build:
+      context: ./backend
+    container_name: assurgov-backend
+    depends_on:
+      postgres:
+        condition: service_healthy
+    env_file:
+      - ./backend/.env
+    environment:
+      APP_NAME: "AssurGov Santé AI"
+      APP_VERSION: "0.1.0"
+      ENVIRONMENT: "dev"
+      API_PREFIX: "/api/v1"
+      PYTHONPATH: "/app"
+
+      POSTGRES_HOST: "postgres"
+      POSTGRES_PORT: "5432"
+      POSTGRES_DB: "assurgov"
+      POSTGRES_USER: "assurgov"
+      POSTGRES_PASSWORD: "assurgov"
+
+      BACKEND_CORS_ORIGINS: "http://localhost:3000,http://localhost:5173,http://127.0.0.1:5173"
+
+    ports:
+      - "8010:8000"
+
+    volumes:
+      - ./backend:/app
+
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+
+volumes:
+  assurgov_pg_data:
