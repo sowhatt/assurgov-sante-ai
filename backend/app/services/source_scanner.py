@@ -1085,3 +1085,187 @@ def test_data_source_connection(data_source):
 # ---------------------------------------------------------------------
 # End AssurGov contract patch v4
 # ---------------------------------------------------------------------
+
+# ---------------------------------------------------------------------
+# Sprint 8C - Live connector integration
+# LIVE_SCAN_ENABLED=false -> simulated scan
+# LIVE_SCAN_ENABLED=true  -> SQL Server / Snowflake live scan
+# ---------------------------------------------------------------------
+
+import os as _AG_OS
+
+from app.connectors.factory import (
+    get_connector as _ag_get_live_connector,
+    is_live_connector_supported as _ag_is_live_connector_supported,
+)
+
+_AG_SIMULATED_TEST_CONNECTION = test_data_source_connection
+_AG_SIMULATED_SCAN_DATA_SOURCE = scan_data_source
+
+
+def _ag_live_scan_enabled() -> bool:
+    return (_AG_OS.getenv("LIVE_SCAN_ENABLED", "false") or "").lower() in {
+        "1",
+        "true",
+        "yes",
+        "y",
+    }
+
+
+def _ag_asset_metadata_to_seed(asset_metadata):
+    return {
+        "schema_name": asset_metadata.schema_name,
+        "asset_name": asset_metadata.asset_name,
+        "asset_type": asset_metadata.asset_type,
+        "domain": asset_metadata.domain,
+        "owner": asset_metadata.owner,
+        "criticality": asset_metadata.criticality,
+        "description": asset_metadata.description,
+        "fields": [
+            {
+                "field_name": field.field_name,
+                "data_type": field.data_type,
+                "ordinal_position": field.ordinal_position,
+                "is_nullable": field.is_nullable,
+                "is_sensitive": field.is_sensitive,
+                "business_term": field.business_term,
+                "description": field.description,
+            }
+            for field in asset_metadata.fields
+        ],
+    }
+
+
+def test_data_source_connection(data_source):
+    if not _ag_live_scan_enabled():
+        return _AG_SIMULATED_TEST_CONNECTION(data_source)
+
+    if not _ag_is_live_connector_supported(data_source.source_type):
+        return {
+            "data_source_id": data_source.id,
+            "source_type": data_source.source_type,
+            "status": "error",
+            "mode": "live",
+            "message": f"Aucun connecteur live disponible pour le type : {data_source.source_type}.",
+        }
+
+    connector = _ag_get_live_connector(data_source)
+    result = connector.test_connection()
+
+    return {
+        "data_source_id": data_source.id,
+        "source_type": result.source_type,
+        "status": result.status,
+        "mode": result.mode,
+        "message": result.message,
+    }
+
+
+def scan_data_source(db, data_source):
+    if not _ag_live_scan_enabled():
+        return _AG_SIMULATED_SCAN_DATA_SOURCE(db, data_source)
+
+    if not _ag_is_live_connector_supported(data_source.source_type):
+        scan = _AG_DataSourceScan(
+            data_source_id=data_source.id,
+            scan_type="metadata",
+            status="error",
+            assets_found=0,
+            fields_found=0,
+            message=f"Aucun connecteur live disponible pour le type : {data_source.source_type}.",
+            source_snapshot=_ag_source_snapshot(data_source),
+            started_at=_AG_DATETIME.now(_AG_UTC),
+            finished_at=_AG_DATETIME.now(_AG_UTC),
+        )
+        db.add(scan)
+        data_source.connection_status = "error"
+        data_source.last_scan_at = scan.finished_at
+        db.commit()
+        db.refresh(scan)
+        return scan
+
+    started_at = _AG_DATETIME.now(_AG_UTC)
+
+    scan = _AG_DataSourceScan(
+        data_source_id=data_source.id,
+        scan_type="metadata-live",
+        status="running",
+        assets_found=0,
+        fields_found=0,
+        message="Scan live démarré.",
+        source_snapshot=_ag_source_snapshot(data_source),
+        started_at=started_at,
+    )
+
+    db.add(scan)
+    db.flush()
+
+    assets_count = 0
+    fields_count = 0
+
+    try:
+        connector = _ag_get_live_connector(data_source)
+        live_assets = connector.scan_metadata()
+
+        for asset_metadata in live_assets:
+            asset_seed = _ag_asset_metadata_to_seed(asset_metadata)
+            fields = asset_seed.get("fields", [])
+
+            _asset, created_fields = _ag_upsert_asset_and_fields(
+                db,
+                data_source,
+                asset_seed,
+                fields,
+            )
+
+            assets_count += 1
+            fields_count += created_fields
+
+        scan.status = "success"
+        scan.assets_found = assets_count
+        scan.fields_found = fields_count
+        scan.message = (
+            f"Scan live exécuté avec succès : "
+            f"{assets_count} assets et {fields_count} champs scannés."
+        )
+        scan.finished_at = _AG_DATETIME.now(_AG_UTC)
+
+        data_source.connection_status = "ok"
+        data_source.last_scan_at = scan.finished_at
+
+        db.commit()
+        db.refresh(scan)
+        return scan
+
+    except Exception as exc:
+        db.rollback()
+
+        scan = db.get(_AG_DataSourceScan, scan.id)
+        if scan is None:
+            scan = _AG_DataSourceScan(
+                data_source_id=data_source.id,
+                scan_type="metadata-live",
+                status="error",
+                assets_found=assets_count,
+                fields_found=fields_count,
+                source_snapshot=_ag_source_snapshot(data_source),
+                started_at=started_at,
+            )
+            db.add(scan)
+
+        scan.status = "error"
+        scan.message = f"Erreur pendant le scan live : {exc}"
+        scan.assets_found = assets_count
+        scan.fields_found = fields_count
+        scan.finished_at = _AG_DATETIME.now(_AG_UTC)
+
+        data_source.connection_status = "error"
+        data_source.last_scan_at = scan.finished_at
+
+        db.commit()
+        db.refresh(scan)
+        return scan
+
+# ---------------------------------------------------------------------
+# End Sprint 8C
+# ---------------------------------------------------------------------
