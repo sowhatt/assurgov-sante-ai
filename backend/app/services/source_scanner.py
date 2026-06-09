@@ -1112,6 +1112,59 @@ def _ag_live_scan_enabled() -> bool:
     }
 
 
+
+def _ag_has_live_credentials(data_source) -> bool:
+    """
+    Le live s'active automatiquement si la source contient les identifiants
+    nécessaires dans connection_metadata.
+
+    SQL_SERVER attend :
+    host, database, user, password
+
+    SNOWFLAKE attend :
+    account, database, user, password
+    """
+
+    source_type = (getattr(data_source, "source_type", "") or "")
+    source_type = source_type.strip().upper().replace(" ", "_").replace("-", "_")
+
+    metadata = getattr(data_source, "connection_metadata", None) or {}
+
+    def has_required_keys(*keys: str) -> bool:
+        return all(metadata.get(key) not in (None, "") for key in keys)
+
+    if source_type == "SQL_SERVER":
+        return has_required_keys("host", "database", "user", "password")
+
+    if source_type == "SNOWFLAKE":
+        return has_required_keys("account", "database", "user", "password")
+
+    return False
+
+
+def _ag_should_use_live_connector(data_source) -> bool:
+    """
+    Règle Sprint 8D :
+
+    - SQL_SERVER / SNOWFLAKE + identifiants dans connection_metadata
+      => connecteur live
+
+    - LIVE_SCAN_ENABLED=true
+      => force le connecteur live
+
+    - autres cas
+      => fallback scan simulé
+    """
+
+    if not _ag_is_live_connector_supported(getattr(data_source, "source_type", None)):
+        return False
+
+    if _ag_live_scan_enabled():
+        return True
+
+    return _ag_has_live_credentials(data_source)
+
+
 def _ag_asset_metadata_to_seed(asset_metadata):
     return {
         "schema_name": asset_metadata.schema_name,
@@ -1137,7 +1190,7 @@ def _ag_asset_metadata_to_seed(asset_metadata):
 
 
 def test_data_source_connection(data_source):
-    if not _ag_live_scan_enabled():
+    if not _ag_should_use_live_connector(data_source):
         return _AG_SIMULATED_TEST_CONNECTION(data_source)
 
     if not _ag_is_live_connector_supported(data_source.source_type):
@@ -1162,7 +1215,7 @@ def test_data_source_connection(data_source):
 
 
 def scan_data_source(db, data_source):
-    if not _ag_live_scan_enabled():
+    if not _ag_should_use_live_connector(data_source):
         return _AG_SIMULATED_SCAN_DATA_SOURCE(db, data_source)
 
     if not _ag_is_live_connector_supported(data_source.source_type):
