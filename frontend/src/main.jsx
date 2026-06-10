@@ -285,19 +285,326 @@ function Glossary({ terms }) {
   );
 }
 
-function Connectors({ dataSources }) {
+
+function Connectors({ dataSources, setDataSources }) {
+  const [form, setForm] = useState({
+    name: "SQL Server Live Santé",
+    source_type: "SQL_SERVER",
+    environment: "dev",
+    host: "",
+    port: "1433",
+    account: "",
+    database: "",
+    schema: "DWH",
+    user: "",
+    password: "",
+    role: "",
+    warehouse: ""
+  });
+
+  const [createdSource, setCreatedSource] = useState(null);
+  const [testResult, setTestResult] = useState(null);
+  const [scanResult, setScanResult] = useState(null);
+  const [error, setError] = useState("");
+  const [loadingAction, setLoadingAction] = useState("");
+
+  const isSnowflake = form.source_type === "SNOWFLAKE";
+  const isSqlServer = form.source_type === "SQL_SERVER";
+
+  function updateField(field, value) {
+    setForm((current) => ({ ...current, [field]: value }));
+    setError("");
+    setTestResult(null);
+    setScanResult(null);
+  }
+
+  function buildConnectionMetadata() {
+    if (isSqlServer) {
+      return {
+        host: form.host,
+        port: form.port || "1433",
+        database: form.database,
+        schema: form.schema,
+        user: form.user,
+        password: form.password
+      };
+    }
+
+    if (isSnowflake) {
+      return {
+        account: form.account,
+        database: form.database,
+        schema: form.schema,
+        user: form.user,
+        password: form.password,
+        role: form.role,
+        warehouse: form.warehouse
+      };
+    }
+
+    return {};
+  }
+
+  function buildPayload() {
+    return {
+      name: form.name,
+      source_type: form.source_type,
+      description: `Source ${form.source_type} créée depuis le formulaire AssurGov.`,
+      is_read_only: true,
+      environment: form.environment || "dev",
+      connection_metadata: buildConnectionMetadata()
+    };
+  }
+
+  async function refreshSources() {
+    try {
+      const data = await apiGet("/data-sources");
+      const value = normalizeArrayResponse(data);
+      if (value.length > 0) setDataSources(value);
+    } catch {
+      // On garde la liste locale si le refresh échoue.
+    }
+  }
+
+  async function saveSource(options = {}) {
+    setError("");
+    setTestResult(null);
+    setScanResult(null);
+
+    const payload = buildPayload();
+
+    if (!payload.name || !payload.source_type || !payload.connection_metadata.database || !payload.connection_metadata.user || !payload.connection_metadata.password) {
+      throw new Error("Renseigne au minimum le nom, le type, la base, l'utilisateur et le mot de passe.");
+    }
+
+    if (isSqlServer && !payload.connection_metadata.host) {
+      throw new Error("Pour SQL Server, renseigne le host.");
+    }
+
+    if (isSnowflake && !payload.connection_metadata.account) {
+      throw new Error("Pour Snowflake, renseigne l'account.");
+    }
+
+    const source = await apiPost("/data-sources", payload);
+
+    setCreatedSource(source);
+    setDataSources((current) => {
+      const withoutDuplicate = current.filter((item) => item.id !== source.id && item.name !== source.name);
+      return [source, ...withoutDuplicate];
+    });
+
+    if (!options.silent) {
+      setTestResult({
+        status: "created",
+        mode: "form",
+        message: `Source ${source.name} enregistrée avec l'id ${source.id}.`
+      });
+    }
+
+    return source;
+  }
+
+  async function handleSave() {
+    setLoadingAction("save");
+    try {
+      await saveSource();
+      await refreshSources();
+    } catch (exc) {
+      setError(String(exc.message || exc));
+    } finally {
+      setLoadingAction("");
+    }
+  }
+
+  async function getOrCreateSource() {
+    if (createdSource?.id) return createdSource;
+    return saveSource({ silent: true });
+  }
+
+  async function handleTest() {
+    setLoadingAction("test");
+    setError("");
+    setTestResult(null);
+    setScanResult(null);
+
+    try {
+      const source = await getOrCreateSource();
+      const result = await apiPost(`/data-sources/${source.id}/test-connection`, {});
+      setTestResult(result);
+      await refreshSources();
+    } catch (exc) {
+      setError(String(exc.message || exc));
+    } finally {
+      setLoadingAction("");
+    }
+  }
+
+  async function handleScan(sourceToScan = null) {
+    setLoadingAction(sourceToScan ? `scan-${sourceToScan.id}` : "scan");
+    setError("");
+    setScanResult(null);
+
+    try {
+      const source = sourceToScan || await getOrCreateSource();
+      const result = await apiPost(`/data-sources/${source.id}/scan`, {});
+      setScanResult(result);
+      await refreshSources();
+    } catch (exc) {
+      setError(String(exc.message || exc));
+    } finally {
+      setLoadingAction("");
+    }
+  }
+
+  async function handleTestExisting(source) {
+    setLoadingAction(`test-${source.id}`);
+    setError("");
+    setTestResult(null);
+
+    try {
+      const result = await apiPost(`/data-sources/${source.id}/test-connection`, {});
+      setTestResult(result);
+      await refreshSources();
+    } catch (exc) {
+      setError(String(exc.message || exc));
+    } finally {
+      setLoadingAction("");
+    }
+  }
+
   return (
     <div className="page">
-      <SectionTitle icon="connector" title="Connecteurs" subtitle="Sources relationnelles, fichiers et cloud pour alimenter le catalogue." />
+      <SectionTitle icon="connector" title="Connecteurs" subtitle="Ajouter une source live SQL Server ou Snowflake, tester la connexion et scanner les métadonnées." />
+
+      <Card>
+        <div className="card-head">
+          <div>
+            <h3>Ajouter une source live</h3>
+            <p>Pour le MVP, les identifiants sont envoyés dans connection_metadata. La sécurisation par coffre-fort viendra au sprint secrets.</p>
+          </div>
+          <Badge tone="warning">Sprint 8D</Badge>
+        </div>
+
+        <div className="source-form">
+          <div className="form-grid">
+            <label className="form-field">
+              <span>Nom de la source</span>
+              <input value={form.name} onChange={(event) => updateField("name", event.target.value)} placeholder="DWH Santé SQL Server" />
+            </label>
+
+            <label className="form-field">
+              <span>Type</span>
+              <select value={form.source_type} onChange={(event) => updateField("source_type", event.target.value)}>
+                <option value="SQL_SERVER">SQL Server</option>
+                <option value="SNOWFLAKE">Snowflake</option>
+              </select>
+            </label>
+
+            <label className="form-field">
+              <span>Environnement</span>
+              <select value={form.environment} onChange={(event) => updateField("environment", event.target.value)}>
+                <option value="dev">dev</option>
+                <option value="recette">recette</option>
+                <option value="prod">prod</option>
+              </select>
+            </label>
+
+            {isSqlServer && (
+              <>
+                <label className="form-field">
+                  <span>Host SQL Server</span>
+                  <input value={form.host} onChange={(event) => updateField("host", event.target.value)} placeholder="serveur-sql ou host.docker.internal" />
+                </label>
+
+                <label className="form-field">
+                  <span>Port</span>
+                  <input value={form.port} onChange={(event) => updateField("port", event.target.value)} placeholder="1433" />
+                </label>
+              </>
+            )}
+
+            {isSnowflake && (
+              <>
+                <label className="form-field">
+                  <span>Account Snowflake</span>
+                  <input value={form.account} onChange={(event) => updateField("account", event.target.value)} placeholder="xxxx.eu-west-1" />
+                </label>
+
+                <label className="form-field">
+                  <span>Warehouse</span>
+                  <input value={form.warehouse} onChange={(event) => updateField("warehouse", event.target.value)} placeholder="COMPUTE_WH" />
+                </label>
+
+                <label className="form-field">
+                  <span>Role</span>
+                  <input value={form.role} onChange={(event) => updateField("role", event.target.value)} placeholder="ACCOUNTADMIN ou rôle lecture" />
+                </label>
+              </>
+            )}
+
+            <label className="form-field">
+              <span>Database</span>
+              <input value={form.database} onChange={(event) => updateField("database", event.target.value)} placeholder="ASSUR_SANTE_DWH" />
+            </label>
+
+            <label className="form-field">
+              <span>Schema</span>
+              <input value={form.schema} onChange={(event) => updateField("schema", event.target.value)} placeholder="DWH" />
+            </label>
+
+            <label className="form-field">
+              <span>Utilisateur</span>
+              <input value={form.user} onChange={(event) => updateField("user", event.target.value)} placeholder="bi_reader" />
+            </label>
+
+            <label className="form-field">
+              <span>Mot de passe</span>
+              <input type="password" value={form.password} onChange={(event) => updateField("password", event.target.value)} placeholder="••••••••" />
+            </label>
+          </div>
+
+          <div className="actions">
+            <button className="btn" onClick={handleSave} disabled={!!loadingAction}>
+              {loadingAction === "save" ? "Enregistrement..." : "Enregistrer"}
+            </button>
+            <button className="btn primary" onClick={handleTest} disabled={!!loadingAction}>
+              {loadingAction === "test" ? "Test..." : "Tester la connexion"}
+            </button>
+            <button className="btn" onClick={() => handleScan()} disabled={!!loadingAction}>
+              {loadingAction === "scan" ? "Scan..." : "Scanner"}
+            </button>
+          </div>
+
+          {error && <div className="result-box danger"><strong>Erreur</strong><pre>{error}</pre></div>}
+          {testResult && <div className="result-box"><strong>Résultat connexion</strong><pre>{JSON.stringify(testResult, null, 2)}</pre></div>}
+          {scanResult && <div className="result-box"><strong>Résultat scan</strong><pre>{JSON.stringify(scanResult, null, 2)}</pre></div>}
+        </div>
+      </Card>
+
       <div className="grid two">
         {dataSources.map((source) => (
           <Card key={source.id || source.name}>
-            <h3>{source.name}</h3>
-            <p>Type : {source.source_type}</p>
-            <p>Environnement : {source.environment || "n/a"}</p>
-            <div className="inline-meta">
+            <div className="card-head">
+              <div>
+                <h3>{source.name}</h3>
+                <p>Type : {source.source_type}</p>
+                <p>Environnement : {source.environment || "n/a"}</p>
+              </div>
               <Badge tone={source.connection_status === "ok" ? "success" : "warning"}>{source.connection_status || "non testé"}</Badge>
+            </div>
+
+            <div className="inline-meta">
               <Badge>{source.is_read_only ? "lecture seule" : "écriture possible"}</Badge>
+              {source.last_scan_at && <Badge>dernier scan</Badge>}
+            </div>
+
+            <div className="actions">
+              <button className="btn" onClick={() => handleTestExisting(source)} disabled={!!loadingAction}>
+                {loadingAction === `test-${source.id}` ? "Test..." : "Tester"}
+              </button>
+              <button className="btn" onClick={() => handleScan(source)} disabled={!!loadingAction}>
+                {loadingAction === `scan-${source.id}` ? "Scan..." : "Scanner"}
+              </button>
             </div>
           </Card>
         ))}
@@ -534,7 +841,7 @@ function App() {
       {activeTab === "catalog" && <Catalog assets={assets} />}
       {activeTab === "quality" && <DataQuality rules={rules} anomalies={anomalies} />}
       {activeTab === "glossary" && <Glossary terms={terms} />}
-      {activeTab === "connectors" && <Connectors dataSources={dataSources} />}
+      {activeTab === "connectors" && <Connectors dataSources={dataSources} setDataSources={setDataSources} />}
       {activeTab === "assistant" && <Assistant />}
       {activeTab === "tests" && <Tests assets={assets} rules={rules} terms={terms} />}
     </main>

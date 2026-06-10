@@ -52,3 +52,36 @@ h1 { margin: 4px 0 0; font-size: clamp(28px, 4vw, 42px); }
   .kpi-grid, .grid-2, .asset-grid, .filters { grid-template-columns: 1fr; }
   .app { padding: 16px; }
 }
+
+
+.source-form { display: grid; gap: 14px; margin-top: 16px; }
+.form-grid { display: grid; gap: 12px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.form-field { display: grid; gap: 6px; }
+.form-field span { font-weight: 700; font-size: 13px; color: #475569; }
+.form-field input, .form-field select {
+  width: 100%;
+  border: 1px solid #cbd5e1;
+  border-radius: 14px;
+  padding: 11px 12px;
+  background: white;
+  outline: none;
+}
+.result-box {
+  border: 1px solid #cbd5e1;
+  background: #f8fafc;
+  border-radius: 16px;
+  padding: 12px;
+  overflow: auto;
+}
+.result-box.danger {
+  border-color: #fecaca;
+  background: #fef2f2;
+}
+.result-box pre {
+  white-space: pre-wrap;
+  margin: 8px 0 0;
+  font-size: 12px;
+}
+@media (max-width: 850px) {
+  .form-grid { grid-template-columns: 1fr; }
+}
