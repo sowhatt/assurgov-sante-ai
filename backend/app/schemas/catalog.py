@@ -1,7 +1,52 @@
 from datetime import datetime
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_serializer
+
+
+SENSITIVE_METADATA_KEYS = {
+    "password",
+    "pwd",
+    "secret",
+    "client_secret",
+    "api_key",
+    "apikey",
+    "token",
+    "access_token",
+    "refresh_token",
+    "private_key",
+}
+
+
+def mask_sensitive_metadata(value):
+    """
+    Masque les secrets avant exposition API ou stockage snapshot.
+    Le vrai secret reste disponible côté backend pour établir la connexion.
+    """
+
+    if value is None:
+        return None
+
+    if isinstance(value, list):
+        return [mask_sensitive_metadata(item) for item in value]
+
+    if isinstance(value, dict):
+        masked = {}
+
+        for key, item in value.items():
+            normalized_key = str(key).lower().replace("-", "_")
+
+            if normalized_key in SENSITIVE_METADATA_KEYS:
+                masked[key] = "********"
+            elif any(secret_key in normalized_key for secret_key in SENSITIVE_METADATA_KEYS):
+                masked[key] = "********"
+            else:
+                masked[key] = mask_sensitive_metadata(item)
+
+        return masked
+
+    return value
+
 
 
 class DataFieldRead(BaseModel):
@@ -67,6 +112,10 @@ class DataSourceRead(BaseModel):
     last_scan_at: datetime | None = None
     created_at: datetime | None = None
 
+    @field_serializer("connection_metadata")
+    def serialize_connection_metadata(self, value):
+        return mask_sensitive_metadata(value)
+
 
 class CatalogImportResponse(BaseModel):
     status: str
@@ -97,6 +146,10 @@ class DataSourceScanRead(BaseModel):
     source_snapshot: dict[str, Any] | None = None
     started_at: datetime | None = None
     finished_at: datetime | None = None
+
+    @field_serializer("source_snapshot")
+    def serialize_source_snapshot(self, value):
+        return mask_sensitive_metadata(value)
 
 
 class DataSourceScanResponse(BaseModel):

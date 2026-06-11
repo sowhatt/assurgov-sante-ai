@@ -8,7 +8,7 @@ from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 from app.models.catalog import DataAsset, DataField, DataSource, DataSourceScan
-from app.schemas.catalog import FileDescriptor
+from app.schemas.catalog import FileDescriptor, mask_sensitive_metadata
 from app.services.demo_catalog import DEMO_ASSETS
 
 
@@ -129,7 +129,7 @@ def _source_snapshot(data_source: DataSource) -> dict:
     return {
         "source_type": data_source.source_type,
         "environment": data_source.environment,
-        "connection_metadata": data_source.connection_metadata or {},
+        "connection_metadata": mask_sensitive_metadata(data_source.connection_metadata or {}),
     }
 
 
@@ -586,7 +586,7 @@ def _ag_source_snapshot(data_source):
     return {
         "source_type": data_source.source_type,
         "environment": data_source.environment,
-        "connection_metadata": data_source.connection_metadata or {},
+        "connection_metadata": mask_sensitive_metadata(data_source.connection_metadata or {}),
     }
 
 
@@ -1144,23 +1144,20 @@ def _ag_has_live_credentials(data_source) -> bool:
 
 def _ag_should_use_live_connector(data_source) -> bool:
     """
-    Règle Sprint 8D :
+    Règle Sprint 8E :
 
-    - SQL_SERVER / SNOWFLAKE + identifiants dans connection_metadata
+    - SQL_SERVER / SNOWFLAKE + identifiants complets dans connection_metadata
       => connecteur live
 
-    - LIVE_SCAN_ENABLED=true
-      => force le connecteur live
-
-    - autres cas
+    - SQL_SERVER / SNOWFLAKE sans identifiants complets
       => fallback scan simulé
+
+    On ne force plus le live uniquement avec LIVE_SCAN_ENABLED,
+    pour éviter de casser les tests et les anciennes sources simulées.
     """
 
     if not _ag_is_live_connector_supported(getattr(data_source, "source_type", None)):
         return False
-
-    if _ag_live_scan_enabled():
-        return True
 
     return _ag_has_live_credentials(data_source)
 
