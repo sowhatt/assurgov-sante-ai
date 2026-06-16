@@ -366,7 +366,91 @@ function Connectors({ dataSources, setDataSources }) {
     }
   }
 
+  async function findExistingSourceByName(name) {
+    const response = await apiGet("/data-sources");
+    const sources = normalizeArrayResponse(response);
+    return sources.find((source) => source.name === name) || null;
+  }
+
   async function saveSource(options = {}) {
+    setError("");
+    setTestResult(null);
+    setScanResult(null);
+
+    const payload = buildPayload();
+
+    if (!payload.name || !payload.source_type || !payload.connection_metadata.database || !payload.connection_metadata.user || !payload.connection_metadata.password) {
+      throw new Error("Renseigne au minimum le nom, le type, la base, l'utilisateur et le mot de passe.");
+    }
+
+    if (isSqlServer && !payload.connection_metadata.host) {
+      throw new Error("Pour SQL Server, renseigne le host.");
+    }
+
+    if (isSnowflake && !payload.connection_metadata.account) {
+      throw new Error("Pour Snowflake, renseigne l'account.");
+    }
+
+    const existingSource = await findExistingSourceByName(payload.name);
+
+    if (existingSource) {
+      setCreatedSource(existingSource);
+      setDataSources((current) => {
+        const withoutDuplicate = current.filter((item) => item.id !== existingSource.id && item.name !== existingSource.name);
+        return [existingSource, ...withoutDuplicate];
+      });
+
+      if (!options.silent) {
+        setTestResult({
+          status: "reused",
+          mode: "form",
+          message: `Source existante réutilisée : ${existingSource.name} avec l'id ${existingSource.id}.`
+        });
+      }
+
+      return existingSource;
+    }
+
+    const source = await apiPost("/data-sources", payload);
+
+    setCreatedSource(source);
+    setDataSources((current) => {
+      const withoutDuplicate = current.filter((item) => item.id !== source.id && item.name !== source.name);
+      return [source, ...withoutDuplicate];
+    });
+
+    if (!options.silent) {
+      setTestResult({
+        status: "created",
+        mode: "form",
+        message: `Source ${source.name} enregistrée avec l'id ${source.id}.`
+      });
+    }
+
+    return source;
+  }
+
+  function resetForm() {
+    setForm({
+      name: "SQL Server Live Santé",
+      source_type: "SQL_SERVER",
+      environment: "dev",
+      host: "",
+      port: "1433",
+      account: "",
+      database: "",
+      schema: "DWH",
+      user: "",
+      password: "",
+      role: "",
+      warehouse: ""
+    });
+    setCreatedSource(null);
+    setTestResult(null);
+    setScanResult(null);
+    setError("");
+  }
+) {
     setError("");
     setTestResult(null);
     setScanResult(null);
@@ -572,6 +656,9 @@ function Connectors({ dataSources, setDataSources }) {
             </button>
             <button className="btn" onClick={() => handleScan()} disabled={!!loadingAction}>
               {loadingAction === "scan" ? "Scan..." : "Scanner"}
+            </button>
+            <button className="btn ghost" onClick={resetForm} disabled={!!loadingAction}>
+              Réinitialiser
             </button>
           </div>
 
