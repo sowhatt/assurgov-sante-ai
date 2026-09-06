@@ -450,44 +450,6 @@ function Connectors({ dataSources, setDataSources }) {
     setScanResult(null);
     setError("");
   }
-) {
-    setError("");
-    setTestResult(null);
-    setScanResult(null);
-
-    const payload = buildPayload();
-
-    if (!payload.name || !payload.source_type || !payload.connection_metadata.database || !payload.connection_metadata.user || !payload.connection_metadata.password) {
-      throw new Error("Renseigne au minimum le nom, le type, la base, l'utilisateur et le mot de passe.");
-    }
-
-    if (isSqlServer && !payload.connection_metadata.host) {
-      throw new Error("Pour SQL Server, renseigne le host.");
-    }
-
-    if (isSnowflake && !payload.connection_metadata.account) {
-      throw new Error("Pour Snowflake, renseigne l'account.");
-    }
-
-    const source = await apiPost("/data-sources", payload);
-
-    setCreatedSource(source);
-    setDataSources((current) => {
-      const withoutDuplicate = current.filter((item) => item.id !== source.id && item.name !== source.name);
-      return [source, ...withoutDuplicate];
-    });
-
-    if (!options.silent) {
-      setTestResult({
-        status: "created",
-        mode: "form",
-        message: `Source ${source.name} enregistrée avec l'id ${source.id}.`
-      });
-    }
-
-    return source;
-  }
-
   async function handleSave() {
     setLoadingAction("save");
     try {
